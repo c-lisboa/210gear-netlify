@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Aeroporto — Portal de Aviação</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <script src="/static/historico.js"></script>
+  <script src="/static/metar.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+  <nav>
+    <a href="/">🏠 Início</a>
+    <a href="/busca">🔎 Busca ICAO/IATA</a>
+    <a href="/mapa">🗺️ Mapa ao vivo</a>
+    <a href="/voo">🛫 Buscar voo</a>
+  </nav>
+  <main id="conteudo">🔄 Carregando...</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const badge = (r, pre = '') => r ? `<div class="badge-resumo" style="background:${r.cor}">
+  <span class="badge-icone">${r.icone}</span> ${pre}${r.texto}</div>` : '';
+const itens = l => `<ul class="metar">${l.map(x => `<li style="border-left:5px solid ${x.cor};color:${x.cor}">
+  <span class="icone">${x.icone}</span> ${esc(x.texto)}</li>`).join('')}</ul>`;
+
+function abrirAba(ev, id) {
+  document.querySelectorAll('.aba-conteudo').forEach(e => e.classList.remove('ativa'));
+  document.querySelectorAll('.aba-btn').forEach(b => b.classList.remove('ativa'));
+  document.getElementById(id).classList.add('ativa');
+  ev.currentTarget.classList.add('ativa');
+}
+
+(async () => {
+  const main = document.getElementById('conteudo');
+  const id = decodeURIComponent(location.pathname.split('/')[2] || '');
+  let dados;
+  try {
+    const r = await fetch('/api/aeroporto/' + encodeURIComponent(id));
+    if (!r.ok) { main.innerHTML = '<h1>Aeroporto não encontrado</h1>'; return; }
+    dados = await r.json();
+  } catch { main.innerHTML = '<h1>❌ Erro ao carregar</h1>'; return; }
+
+  const { d, metar, taf } = dados, a = d.aero;
+  const rawM = metar?.rawOb || '', rawT = taf?.rawTAF || '';
+  const resM = Metar.resumo(rawM), resT = Metar.resumo(rawT);
+  document.title = `${a.name} (${a.ident})`;
+
+  main.innerHTML = `
+    <h1>${esc(a.name)} (${esc(a.ident)})</h1>
+    <h2>📋 Dados gerais</h2>
+    <ul>
+      <li>IATA: ${esc(a.iata_code) || '—'} | ICAO: ${esc(a.ident)}</li>
+      <li>Tipo: ${esc(a.type)}</li>
+      <li>Elevação: ${esc(a.elevation_ft)} ft</li>
+      <li>Coordenadas: ${a.latitude_deg}, ${a.longitude_deg}</li>
+    </ul>
+    <h2>🛬 Pistas</h2>
+    <table><tr><th>Designação</th><th>Comprimento (ft)</th><th>Largura (ft)</th><th>Superfície</th></tr>
+      ${d.pistas.map(p => `<tr><td>${esc(p.le_ident)}/${esc(p.he_ident)}</td><td>${esc(p.length_ft)}</td>
+        <td>${esc(p.width_ft)}</td><td>${esc(p.surface)}</td></tr>`).join('')}</table>
+    <h2>📻 Frequências</h2>
+    <table><tr><th>Tipo</th><th>Descrição</th><th>MHz</th></tr>
+      ${d.freqs.map(f => `<tr><td>${esc(f.type)}</td><td>${esc(f.description)}</td>
+        <td>${esc(f.frequency_mhz)}</td></tr>`).join('')}</table>
+    ${badge(resM)}
+    <h2>🌤️ Meteorologia</h2>
+    <div class="abas">
+      <button class="aba-btn ativa" onclick="abrirAba(event,'metar')">🌦️ METAR (atual)</button>
+      <button class="aba-btn" onclick="abrirAba(event,'taf')">📈 TAF (previsão)</button>
+    </div>
+    <div id="metar" class="aba-conteudo ativa">
+      ${metar ? `${badge(resM)}<p><code>${esc(rawM)}</code></p>${itens(Metar.decodificar(rawM))}`
+              : '<p>Sem METAR disponível.</p>'}
+    </div>
+    <div id="taf" class="aba-conteudo">
+      ${taf ? `${badge(resT, 'PREVISÃO: ')}<p><code>${esc(rawT)}</code></p>` +
+        Metar.decodificarTaf(rawT).map(b => `
+          <div class="taf-bloco" style="border-left:5px solid ${b.cor}">
+            <h4 style="color:${b.cor}">${b.icone} ${b.titulo}
+              ${b.periodo ? `<small>(${b.periodo})</small>` : ''}</h4>
+            ${itens(b.itens)}
+          </div>`).join('')
+        : '<p>Sem TAF disponível.</p>'}
+    </div>
+    <h2>🗺️ Localização</h2>
+    <div id="mapa" style="height:300px"></div>`;
+
+  const m = L.map('mapa').setView([a.latitude_deg, a.longitude_deg], 13);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { attribution: '© OpenStreetMap' }).addTo(m);
+  L.marker([a.latitude_deg, a.longitude_deg]).addTo(m).bindPopup(esc(a.name)).openPopup();
+})();
+</script>
+</body>
+</html>
