@@ -1,7 +1,7 @@
 import db from "../../data/db.json";
 
 // ⚠️ Troque pelo seu e-mail (exigência do Planespotters)
-const UA_FOTO = { "User-Agent": "SiteAviacaoRJ/1.0 (+mailto:SEU_EMAIL@exemplo.com)" };
+const UA_FOTO = { "User-Agent": "SiteAviacaoRJ/1.0 (+mailto:zeanto@zipmail.com.br)" };
 const CAB = { "User-Agent": "Mozilla/5.0 (compatible; SiteAviacaoRJ/1.0)", Accept: "application/json" };
 
 const CENTRO_PADRAO = { lat: -22.82, lon: -43.32, raio: 8 };
