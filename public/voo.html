@@ -46,7 +46,7 @@
   </main>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="/static/opensky.js"></script> <!-- [NOVO] -->
+<script src="/static/opensky.js"></script>
 <script>
 // ─────────────────────────────────────────────
 // Configuração da atualização automática
@@ -59,10 +59,10 @@ let csAtual = null;           // voo sendo acompanhado
 let buscaId = 0;              // evita misturar voos diferentes
 let timerVoo = null, timerRelogio = null;
 let ultimaAtualizacao = null, falhas = 0;
-let ultimoVoo = null;         // [NOVO] última posição conhecida (economiza créditos da OpenSky)
+let ultimoVoo = null;         // última posição conhecida (economiza créditos da OpenSky)
 
 // ─────────────────────────────────────────────
-// [NOVO] OpenSky (principal) + /api/voo (complemento)
+// OpenSky (principal) + /api/voo (complemento)
 // ─────────────────────────────────────────────
 async function obterVoo(cs) {
   const adsb = await fetch('/api/voo/' + encodeURIComponent(cs))
@@ -248,7 +248,7 @@ async function buscarVoo(ev) {
   pararAtualizacao();
   const meuId = ++buscaId;
   csAtual = cs;
-  ultimoVoo = null;   // [NOVO]
+  ultimoVoo = null;
 
   const status = document.getElementById('status');
   const resultado = document.getElementById('resultado');
@@ -259,10 +259,12 @@ async function buscarVoo(ev) {
   document.getElementById('aoVivo').textContent = "";
 
   try {
-    const a = await obterVoo(cs);   // [NOVO]
+    const a = await obterVoo(cs);
     if (meuId !== buscaId) return;
 
     if (a.erro) { status.textContent = "⚠️ " + a.erro; return; }
+
+    if (window.historicoSalvar) window.historicoSalvar(cs);   // [NOVO]
 
     status.textContent = "";
     resultado.style.display = "block";
@@ -288,7 +290,7 @@ async function atualizarVoo() {
   const meuId = buscaId;
 
   try {
-    const a = await obterVoo(csAtual);   // [NOVO]
+    const a = await obterVoo(csAtual);
     if (meuId !== buscaId) return;
 
     if (a.erro) {
