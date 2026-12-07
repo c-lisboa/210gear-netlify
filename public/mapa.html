@@ -1,180 +1,450 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-br">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Mapa ao vivo — Aviação RJ</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="/static/style.css">
-<style>
-  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
-  #topo { display: flex; gap: 12px; align-items: center; padding: 8px 14px;
-          background: #0b2545; color: #fff; flex-wrap: wrap; }
-  #topo a { color: #9fd3ff; text-decoration: none; }
-  #topo .status { margin-left: auto; font-size: 13px; opacity: .9; }
-  #mapa { height: calc(100% - 44px); }
-  .aviao { font-size: 22px; line-height: 22px; text-shadow: 0 0 3px #fff; }
-  .aviao.os { color: #8a2be2; }
-  .aviao.solo { opacity: .5; }
-  .aviao.emerg { color: #e00; }
-  .popup img { width: 240px; border-radius: 6px; display: block; margin-top: 6px; }
-  .popup small { color: #666; }
-  #legenda { position: absolute; bottom: 20px; left: 10px; z-index: 1000; background: #fff;
-             padding: 8px 10px; border-radius: 8px; font-size: 13px; box-shadow: 0 1px 5px #0004; }
-</style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Radar de Aviação - RJ</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; display: flex; flex-direction: column;
+           height: 100vh; overflow: hidden; background: #05140a; }
+
+    nav {
+      background: #0a1f12; padding: 10px 15px; display: flex; gap: 20px;
+      border-bottom: 1px solid #1f5c33; flex-wrap: wrap;
+    }
+    nav a { color: #4dff88; text-decoration: none; font-size: 14px; font-weight: bold; }
+    nav a:hover { color: #fff; text-shadow: 0 0 6px #4dff88; }
+
+    #wrap { flex: 1; display: flex; overflow: hidden; position: relative; }
+    #map { flex: 1; height: 100%; background: #04120a; position: relative; }
+
+    .leaflet-tile { filter: grayscale(1) invert(1) brightness(0.6)
+                            sepia(1) hue-rotate(70deg) saturate(3); }
+
+    #painel {
+      width: 300px; background: #0a1f12; color: #b6ffcf;
+      display: flex; flex-direction: column; height: 100%;
+      border-left: 1px solid #1f5c33;
+    }
+    #painel header {
+      padding: 12px 15px; background: #0d2b18; font-size: 16px; font-weight: bold;
+      color: #4dff88;
+    }
+    #status { font-size: 12px; opacity: 0.8; margin-top: 4px; font-weight: normal; }
+
+    #area { padding: 10px 15px; background: #08180e; font-size: 11px; }
+    #area h4 { color: #4dff88; margin-bottom: 6px; }
+    .campo { margin-bottom: 6px; }
+    .campo label { display: block; margin-bottom: 2px; opacity: 0.7; }
+    .campo input {
+      width: 100%; padding: 5px; background: #0d2b18; border: 1px solid #1f5c33;
+      color: #b6ffcf; border-radius: 4px; font-size: 11px;
+    }
+    #area button {
+      width: 100%; padding: 7px; border: none; border-radius: 5px; margin-top: 4px;
+      background: #1f5c33; color: #fff; cursor: pointer; font-weight: bold;
+    }
+    #area button:hover { background: #2e8b4f; }
+
+    #opcoes { padding: 0 15px 10px; font-size: 11px; }
+    #opcoes label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+    #filtros { padding: 10px 15px; display: flex; gap: 8px; }
+    #filtros button {
+      flex: 1; padding: 8px; border: none; border-radius: 6px;
+      background: #0d2b18; color: #b6ffcf; cursor: pointer; font-size: 12px;
+    }
+    #filtros button.ativo { background: #1f5c33; color: #fff; }
+
+    #lista { flex: 1; overflow-y: auto; padding: 5px; }
+    .item {
+      background: #0d2b18; margin: 5px; padding: 10px; border-radius: 8px;
+      cursor: pointer; border-left: 4px solid #4dff88; transition: background 0.2s;
+    }
+    .item:hover { background: #133d22; }
+    .item .call { font-weight: bold; font-size: 14px; color: #fff; }
+    .item .info { font-size: 11px; opacity: 0.8; margin-top: 3px; }
+
+    #radar-sweep {
+      position: absolute; top: 50%; left: 50%;
+      width: 150vh; height: 150vh;
+      margin-left: -75vh; margin-top: -75vh;
+      pointer-events: none; z-index: 999; border-radius: 50%; overflow: hidden;
+    }
+    #radar-sweep .feixe {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%; border-radius: 50%;
+      background: conic-gradient(from 0deg,
+        rgba(77, 255, 136, 0.35) 0deg, rgba(77, 255, 136, 0.08) 25deg,
+        transparent 60deg, transparent 360deg);
+      animation: girar 4s linear infinite;
+    }
+    #radar-sweep .aneis {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%; border-radius: 50%; pointer-events: none;
+      background:
+        radial-gradient(circle, transparent 24%, rgba(77,255,136,0.15) 25%, transparent 26%),
+        radial-gradient(circle, transparent 49%, rgba(77,255,136,0.15) 50%, transparent 51%),
+        radial-gradient(circle, transparent 74%, rgba(77,255,136,0.15) 75%, transparent 76%);
+      border: 1px solid rgba(77,255,136,0.1);
+    }
+    @keyframes girar { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    @media (max-width: 768px) {
+      body { height: auto; min-height: 100vh; overflow: auto; }
+      #wrap { flex-direction: column; overflow: visible; height: auto; }
+      #map { height: 50vh; flex: none; }
+      #painel { width: 100%; height: auto; border-left: none; border-top: 1px solid #1f5c33; }
+      #lista { max-height: 45vh; }
+    }
+  </style>
 </head>
 <body>
-<div id="topo">
-  <a href="/">🏠 Início</a>
-  <a href="/busca">🔎 Aeroportos</a>
-  <a href="/voo">✈️ Buscar voo</a>
-  <span class="status" id="status">Carregando…</span>
-</div>
-<div id="mapa"></div>
-<div id="legenda">
-  <span style="color:#0b2545">✈</span> adsb.lol / adsb.fi &nbsp;
-  <span style="color:#8a2be2">✈</span> OpenSky &nbsp;
-  <span style="color:#e00">✈</span> Emergência
-</div>
+  <nav>
+    <a href="/">🏠 Início</a>
+    <a href="/busca">🔎 Busca ICAO/IATA</a>
+    <a href="/mapa">🗺️ Mapa ao vivo</a>
+    <a href="/voo">🛫 Buscar voo</a>
+  </nav>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
-const mapa = L.map("mapa").setView([-22.82, -43.32], 9);
-L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-  maxZoom: 18, attribution: "© OpenStreetMap"
-}).addTo(mapa);
+  <div id="wrap">
+    <div id="map">
+      <div id="radar-sweep">
+        <div class="aneis"></div>
+        <div class="feixe"></div>
+      </div>
+    </div>
 
-const marcadores = new Map();
-let carregando = false;
+    <div id="painel">
+      <header>
+        ✈️ Radar RJ
+        <div id="status">Carregando...</div>
+      </header>
 
-// ───── OpenSky direto do navegador (anônimo, cache de 30 s) ─────
-let cacheOS = { hora: 0, chave: "", lista: [] };
+      <div id="area">
+        <h4>📍 Centro e raio do radar</h4>
+        <div class="campo">
+          <label>Latitude</label>
+          <input id="lat" value="-22.8">
+        </div>
+        <div class="campo">
+          <label>Longitude</label>
+          <input id="lon" value="-43.4">
+        </div>
+        <div class="campo">
+          <label>Raio (milhas náuticas, máx. 250)</label>
+          <input id="raio" value="80">
+        </div>
+        <button onclick="aplicarArea()">🔄 Aplicar</button>
+      </div>
 
-async function openSkyNavegador(lat, lon, raioNm) {
-  const chave = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(raioNm)}`;
-  if (chave === cacheOS.chave && Date.now() - cacheOS.hora < 30000) return cacheOS.lista;
-  const dLat = raioNm / 60, dLon = raioNm / (60 * Math.cos(lat * Math.PI / 180));
-  const p = new URLSearchParams({ lamin: lat - dLat, lamax: lat + dLat,
-                                  lomin: lon - dLon, lomax: lon + dLon });
-  try {
-    const r = await fetch(`https://opensky-network.org/api/states/all?${p}`,
-                          { signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return cacheOS.lista;
-    const j = await r.json();
-    const lista = (j.states || []).filter(s => s[5] != null && s[6] != null).map(s => ({
-      icao: s[0], callsign: (s[1] || "").trim() || "N/D", pais: s[2] || "",
-      bandeira: "🏳️", lon: s[5], lat: s[6],
-      alt: Math.round((s[7] ?? s[13] ?? 0) * 3.28084), solo: s[8],
-      veloc: (s[9] || 0) * 1.94384, rumo: s[10] || 0,
-      subindo: (s[11] || 0) * 196.85, squawk: s[14] || "",
-      emergencia: ["7500", "7600", "7700"].includes(s[14]),
-      registro: "", tipo: "", modelo: "", fonte: "opensky",
-    }));
-    cacheOS = { hora: Date.now(), chave, lista };
-    return lista;
-  } catch { return cacheOS.lista; }
-}
+      <div id="opcoes">
+        <label>
+          <input type="checkbox" id="chkRastro" checked>
+          📡 Mostrar rastro dos aviões
+        </label>
+      </div>
 
-async function carregarTudo(lat, lon, raio) {
-  const [adsb, os] = await Promise.all([
-    fetch(`/api/trafego?lat=${lat}&lon=${lon}&raio=${raio}`).then(r => r.json()).catch(() => []),
-    openSkyNavegador(lat, lon, raio),
-  ]);
-  const lista = Array.isArray(adsb) ? adsb : [];
-  const vistos = new Set(lista.map(a => a.icao.toLowerCase()));
-  const extras = os.filter(a => !vistos.has(a.icao.toLowerCase()));
-  return { todos: [...lista, ...extras], nAdsb: lista.length, nOs: extras.length };
-}
+      <div id="filtros">
+        <button data-f="todos" class="ativo">Todos</button>
+        <button data-f="voo">Em voo</button>
+        <button data-f="solo">No solo</button>
+      </div>
+      <div id="lista"></div>
+    </div>
+  </div>
 
-// ───── Área visível → centro + raio (milhas náuticas) ─────
-function areaVisivel() {
-  const c = mapa.getCenter(), b = mapa.getBounds();
-  const raio = Math.min(250, Math.max(5, c.distanceTo(b.getNorthEast()) / 1852));
-  return { lat: +c.lat.toFixed(4), lon: +c.lng.toFixed(4), raio: Math.round(raio) };
-}
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="/static/opensky.js"></script> <!-- [NOVO] -->
+  <script>
+    const map = L.map('map').setView([-22.8, -43.4], 9);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© OpenStreetMap'
+    }).addTo(map);
 
-function icone(a) {
-  const cls = ["aviao", a.fonte === "opensky" ? "os" : "", a.solo ? "solo" : "",
-               a.emergencia ? "emerg" : ""].join(" ");
-  return L.divIcon({
-    className: "", iconSize: [22, 22], iconAnchor: [11, 11],
-    html: `<div class="${cls}" style="transform:rotate(${(a.rumo || 0) - 45}deg)">✈</div>`,
-  });
-}
+    let marcadores = {}, filtroAtual = "todos", dadosAtuais = [];
+    let circuloArea = null;
 
-function textoPopup(a) {
-  return `<div class="popup">
-    <b>${a.bandeira} ${a.callsign}</b> <small>(${a.fonte})</small><br>
-    ${a.pais || ""}<br>
-    Altitude: ${a.solo ? "no solo" : Math.round(a.alt).toLocaleString("pt-BR") + " ft"}<br>
-    Velocidade: ${Math.round(a.veloc)} kt · Rumo: ${Math.round(a.rumo)}°<br>
-    Vertical: ${Math.round(a.subindo)} ft/min<br>
-    ${a.registro ? "Matrícula: " + a.registro + "<br>" : ""}
-    ${a.tipo || a.modelo ? "Tipo: " + (a.modelo || a.tipo) + "<br>" : ""}
-    ${a.squawk ? "Squawk: " + a.squawk + "<br>" : ""}
-    ICAO24: ${a.icao}
-    <div class="extra">Carregando detalhes…</div>
-  </div>`;
-}
+    const detalhesAviao = {};
+    const fotosAviao = {};
+    const historico = {};
+    const trilhas = {};
+    const MAX_PONTOS = 15;
+    let mostrarRastro = true;
 
-async function detalhesPopup(a, popup) {
-  const el = () => popup.getElement()?.querySelector(".extra");
-  try {
-    const [rota, aviao] = await Promise.all([
-      a.callsign !== "N/D" ? fetch(`/api/rota/${encodeURIComponent(a.callsign)}`).then(r => r.json()) : {},
-      fetch(`/api/aviao/${a.icao}`).then(r => r.json()),
-    ]);
-    const reg = a.registro || aviao.registro || "";
-    const foto = await fetch(`/api/foto/${a.icao}?reg=${encodeURIComponent(reg)}`).then(r => r.json());
-    let h = "";
-    if (rota.origem || rota.destino)
-      h += `Rota: ${rota.origem?.codigo || "?"} → ${rota.destino?.codigo || "?"}<br>
-            <small>${rota.origem?.nome || ""} → ${rota.destino?.nome || ""}</small><br>`;
-    if (!a.registro && aviao.registro) h += `Matrícula: ${aviao.registro}<br>`;
-    if (!a.modelo && aviao.modelo) h += `Modelo: ${aviao.fabricante || ""} ${aviao.modelo}<br>`;
-    if (aviao.dono) h += `Operador: ${aviao.dono}<br>`;
-    if (foto.thumb) h += `<a href="${foto.link}" target="_blank"><img src="${foto.thumb}"></a>
-                          <small>📷 ${foto.autor} / Planespotters</small>`;
-    if (el()) el().innerHTML = h || "<small>Sem detalhes extras.</small>";
-  } catch { if (el()) el().innerHTML = "<small>Detalhes indisponíveis.</small>"; }
-}
+    const NM_PARA_METROS = 1852;
 
-async function atualizar() {
-  if (carregando) return;
-  carregando = true;
-  try {
-    const { lat, lon, raio } = areaVisivel();
-    const { todos, nAdsb, nOs } = await carregarTudo(lat, lon, raio);
-    const atuais = new Set();
-
-    for (const a of todos) {
-      const id = a.icao.toLowerCase();
-      atuais.add(id);
-      let m = marcadores.get(id);
-      if (m) {
-        m.setLatLng([a.lat, a.lon]).setIcon(icone(a));
-        if (!m.isPopupOpen()) m.setPopupContent(textoPopup(a));
-      } else {
-        m = L.marker([a.lat, a.lon], { icon: icone(a) }).bindPopup(textoPopup(a)).addTo(mapa);
-        m.on("popupopen", e => detalhesPopup(m._dados, e.popup));
-        marcadores.set(id, m);
-      }
-      m._dados = a;
+    function corPorAltitude(alt, solo) {
+      if (solo) return "#9e9e9e";
+      if (alt < 1500) return "#ff5252";
+      if (alt < 4000) return "#ffab40";
+      if (alt < 8000) return "#ffff00";
+      return "#40c4ff";
     }
-    for (const [id, m] of marcadores)
-      if (!atuais.has(id)) { mapa.removeLayer(m); marcadores.delete(id); }
 
-    document.getElementById("status").textContent =
-      `${todos.length} aviões (adsb: ${nAdsb} · OpenSky: +${nOs}) · ` +
-      new Date().toLocaleTimeString("pt-BR");
-  } catch {
-    document.getElementById("status").textContent = "Erro ao atualizar";
-  } finally { carregando = false; }
-}
+    function iconeAviao(rumo, cor) {
+      return L.divIcon({
+        className: '',
+        html: `<div style="transform: rotate(${rumo}deg); font-size:22px;
+                 color:${cor}; text-shadow:0 0 6px ${cor};">✈️</div>`,
+        iconSize: [24, 24], iconAnchor: [12, 12]
+      });
+    }
 
-mapa.on("moveend", atualizar);
-atualizar();
-setInterval(atualizar, 10000);
-</script>
+    function moverSuave(marcador, destLat, destLon) {
+      const inicio = marcador.getLatLng();
+      const passos = 60, duracao = 2000;
+      let passo = 0;
+      const dLat = (destLat - inicio.lat) / passos;
+      const dLon = (destLon - inicio.lng) / passos;
+      const timer = setInterval(() => {
+        passo++;
+        marcador.setLatLng([inicio.lat + dLat*passo, inicio.lng + dLon*passo]);
+        if (passo >= passos) clearInterval(timer);
+      }, duracao / passos);
+    }
+
+    function passaFiltro(a) {
+      if (filtroAtual === "voo") return !a.solo;
+      if (filtroAtual === "solo") return a.solo;
+      return true;
+    }
+
+    function atualizarRastro(a) {
+      if (!historico[a.icao]) historico[a.icao] = [];
+      const pontos = historico[a.icao];
+      const ultimo = pontos[pontos.length - 1];
+      if (!ultimo || ultimo[0] !== a.lat || ultimo[1] !== a.lon) {
+        pontos.push([a.lat, a.lon]);
+        if (pontos.length > MAX_PONTOS) pontos.shift();
+      }
+      if (trilhas[a.icao]) { map.removeLayer(trilhas[a.icao]); delete trilhas[a.icao]; }
+      if (mostrarRastro && pontos.length >= 2) {
+        trilhas[a.icao] = L.polyline(pontos, {
+          color: corPorAltitude(a.alt, a.solo),
+          weight: 2, opacity: 0.6, dashArray: "4,4"
+        }).addTo(map);
+      }
+    }
+
+    function atualizarLista(avioes) {
+      const lista = document.getElementById('lista');
+      lista.innerHTML = "";
+      avioes.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.style.borderLeftColor = corPorAltitude(a.alt, a.solo);
+        div.innerHTML = `
+          <div class="call">${a.bandeira} ${a.callsign}</div>
+          <div class="info">
+            ${a.registro ? a.registro + " • " : ""}${a.tipo || ""}<br>
+            Alt: ${Math.round(a.alt)} ft • Vel: ${Math.round(a.veloc)} nós
+            • ${a.solo ? "No solo" : "Em voo"}
+          </div>`;
+        div.onclick = () => {
+          map.setView([a.lat, a.lon], 11);
+          if (marcadores[a.icao]) marcadores[a.icao].openPopup();
+        };
+        lista.appendChild(div);
+      });
+    }
+
+    function lerCentro() {
+      return {
+        lat: parseFloat(document.getElementById('lat').value),
+        lon: parseFloat(document.getElementById('lon').value),
+        raio: Math.max(1, Math.min(parseFloat(document.getElementById('raio').value) || 80, 250))
+      };
+    }
+
+    function urlComArea() {
+      const c = lerCentro();
+      const p = new URLSearchParams({ lat: c.lat, lon: c.lon, raio: c.raio });
+      return '/api/trafego?' + p.toString();
+    }
+
+    function desenharArea() {
+      const c = lerCentro();
+      if (circuloArea) map.removeLayer(circuloArea);
+      circuloArea = L.circle([c.lat, c.lon], {
+        radius: c.raio * NM_PARA_METROS,
+        color: "#4dff88", weight: 1.5, fill: true,
+        fillColor: "#4dff88", fillOpacity: 0.05, dashArray: "6,6"
+      }).addTo(map);
+    }
+
+    function centrarSweep() {
+      const c = lerCentro();
+      if (isNaN(c.lat) || isNaN(c.lon)) return;
+      const p = map.latLngToContainerPoint([c.lat, c.lon]);
+      const sweep = document.getElementById('radar-sweep');
+      sweep.style.left = p.x + 'px';
+      sweep.style.top  = p.y + 'px';
+    }
+
+    map.on('move zoom resize', centrarSweep);
+
+    function aplicarArea() {
+      Object.values(marcadores).forEach(m => map.removeLayer(m));
+      Object.values(trilhas).forEach(t => map.removeLayer(t));
+      marcadores = {};
+      for (const k in trilhas) delete trilhas[k];
+      for (const k in historico) delete historico[k];
+      desenharArea();
+      map.fitBounds(circuloArea.getBounds());
+      centrarSweep();
+      carregarAvioes();
+    }
+
+    // [NOVO] OpenSky (principal) + adsb (complemento)
+    async function carregarAvioes() {
+      try {
+        const c = lerCentro();
+        const [adsb, os] = await Promise.all([
+          fetch(urlComArea()).then(r => r.json()).catch(() => []),
+          osArea(c.lat, c.lon, c.raio),
+        ]);
+        dadosAtuais = osMesclar(os, Array.isArray(adsb) ? adsb : []);
+        renderizar();
+        const hora = new Date().toLocaleTimeString('pt-BR');
+        document.getElementById('status').textContent =
+          `${dadosAtuais.length} aeronave(s) • OpenSky: ${os.length} • ${hora}`;
+      } catch (e) {
+        document.getElementById('status').textContent = "Erro ao carregar";
+      }
+    }
+
+    function textoExtra(a, d, foto) {
+      let s = "";
+
+      if (foto && foto.thumb) {
+        s += `<div style="margin-bottom:6px">
+                <a href="${foto.link}" target="_blank">
+                  <img src="${foto.thumb}" alt="Foto da aeronave"
+                       style="width:100%;max-width:240px;border-radius:6px;display:block">
+                </a>
+                ${foto.autor ? `<div style="font-size:10px;opacity:.7">📷 ${foto.autor}</div>` : ""}
+              </div>`;
+      }
+
+      if (a.emergencia)
+        s += `<div style="color:#ff5252;font-weight:bold">🚨 EMERGÊNCIA (${a.squawk})</div>`;
+      if (a.pais !== "Desconhecido") s += "🌎 " + a.pais + "<br>";
+      if (a.registro) s += "🏷️ " + a.registro + "<br>";
+      if (a.tipo) s += "✈️ " + a.tipo + (a.modelo ? " – " + a.modelo : "") + "<br>";
+      if (a.subindo > 100) s += "⬆️ Subindo<br>";
+      else if (a.subindo < -100) s += "⬇️ Descendo<br>";
+      if (d && (d.fabricante || d.dono)) {
+        s += "<hr style='margin:6px 0'>";
+        if (d.fabricante) s += "🏭 " + d.fabricante + "<br>";
+        if (d.dono) s += "🏢 " + d.dono;
+      }
+      return s ? "<hr style='margin:6px 0'>" + s : "";
+    }
+
+    function renderizar() {
+      const filtrados = dadosAtuais.filter(passaFiltro);
+      const ativos = new Set();
+
+      filtrados.forEach(a => {
+        ativos.add(a.icao);
+        const cor = corPorAltitude(a.alt, a.solo);
+        atualizarRastro(a);
+
+        const popup = `
+          <b>${a.bandeira} ${a.callsign}</b><br>
+          Altitude: ${Math.round(a.alt)} ft<br>
+          Velocidade: ${Math.round(a.veloc)} nós<br>
+          Situação: ${a.solo ? "No solo" : "Em voo"}`;
+
+        const popupCompleto = popup +
+          textoExtra(a, detalhesAviao[a.icao], fotosAviao[a.icao]);
+
+        if (marcadores[a.icao]) {
+          moverSuave(marcadores[a.icao], a.lat, a.lon);
+          marcadores[a.icao].setIcon(iconeAviao(a.rumo, cor));
+          marcadores[a.icao].setPopupContent(popupCompleto);
+          marcadores[a.icao]._popupBase = popup;
+          marcadores[a.icao]._dados = a;
+        } else {
+          const marcador = L.marker([a.lat, a.lon],
+            { icon: iconeAviao(a.rumo, cor) }).addTo(map).bindPopup(popupCompleto);
+          marcador._popupBase = popup;
+          marcador._dados = a;
+
+          marcador.on('popupopen', async () => {
+            const dados = marcador._dados;
+            const precisaDetalhe = !detalhesAviao[dados.icao];
+            const precisaFoto = !fotosAviao[dados.icao];
+            if (!precisaDetalhe && !precisaFoto) return;
+
+            try {
+              const urlFoto = '/api/foto/' + dados.icao +
+                (dados.registro ? '?reg=' + encodeURIComponent(dados.registro) : '');
+              const [rd, rf] = await Promise.all([
+                precisaDetalhe ? fetch('/api/aviao/' + dados.icao) : null,
+                precisaFoto ? fetch(urlFoto) : null,
+              ]);
+              if (rd) detalhesAviao[dados.icao] = await rd.json();
+              if (rf) fotosAviao[dados.icao] = await rf.json();
+
+              marcador.setPopupContent(
+                marcador._popupBase +
+                textoExtra(marcador._dados, detalhesAviao[dados.icao], fotosAviao[dados.icao])
+              );
+            } catch (e) {}
+          });
+
+          marcadores[a.icao] = marcador;
+        }
+      });
+
+      Object.keys(marcadores).forEach(icao => {
+        if (!ativos.has(icao)) {
+          map.removeLayer(marcadores[icao]);
+          delete marcadores[icao];
+          if (trilhas[icao]) { map.removeLayer(trilhas[icao]); delete trilhas[icao]; }
+          delete historico[icao];
+        }
+      });
+
+      atualizarLista(filtrados);
+    }
+
+    document.querySelectorAll('#filtros button').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('#filtros button')
+          .forEach(b => b.classList.remove('ativo'));
+        btn.classList.add('ativo');
+        filtroAtual = btn.dataset.f;
+        renderizar();
+      };
+    });
+
+    document.getElementById('chkRastro').addEventListener('change', (e) => {
+      mostrarRastro = e.target.checked;
+      if (!mostrarRastro) {
+        Object.values(trilhas).forEach(t => map.removeLayer(t));
+        for (const k in trilhas) delete trilhas[k];
+      } else {
+        renderizar();
+      }
+    });
+
+    window.addEventListener('resize', () => { map.invalidateSize(); centrarSweep(); });
+
+    const params = new URLSearchParams(location.search);
+    if (params.has('lat')) document.getElementById('lat').value = params.get('lat');
+    if (params.has('lon')) document.getElementById('lon').value = params.get('lon');
+    if (params.has('raio')) document.getElementById('raio').value = params.get('raio');
+
+    desenharArea();
+    map.fitBounds(circuloArea.getBounds());
+    centrarSweep();
+    carregarAvioes();
+    setInterval(carregarAvioes, 100000);
+  </script>
 </body>
 </html>

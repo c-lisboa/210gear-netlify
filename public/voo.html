@@ -46,6 +46,7 @@
   </main>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/static/opensky.js"></script> <!-- [NOVO] -->
 <script>
 // ─────────────────────────────────────────────
 // Configuração da atualização automática
@@ -58,6 +59,25 @@ let csAtual = null;           // voo sendo acompanhado
 let buscaId = 0;              // evita misturar voos diferentes
 let timerVoo = null, timerRelogio = null;
 let ultimaAtualizacao = null, falhas = 0;
+let ultimoVoo = null;         // [NOVO] última posição conhecida (economiza créditos da OpenSky)
+
+// ─────────────────────────────────────────────
+// [NOVO] OpenSky (principal) + /api/voo (complemento)
+// ─────────────────────────────────────────────
+async function obterVoo(cs) {
+  const adsb = await fetch('/api/voo/' + encodeURIComponent(cs))
+    .then(r => r.json()).catch(() => ({ erro: "Servidor indisponível." }));
+  const a = adsb && !adsb.erro ? adsb : null;
+
+  const ref = a || ultimoVoo;
+  const os = ref && ref.lat != null
+    ? await osPorIcao(ref.icao, ref.lat, ref.lon)   // 1 crédito
+    : await osCallsign(cs);                          // mundo todo (4 créditos)
+
+  const r = os ? osMesclar([os], a ? [a] : [])[0] : a;
+  if (r) { ultimoVoo = r; return r; }
+  return { erro: (adsb && adsb.erro) || "Voo não encontrado no ar agora." };
+}
 
 function corPorAltitude(alt, solo) {
   if (solo) return "#9e9e9e";
@@ -178,6 +198,7 @@ function mostrarDados(a, primeiraVez) {
     ["Tipo", (a.tipo || "—") + (a.modelo ? " – " + a.modelo : "")],
     ["ICAO24", a.icao],
     ["Squawk", a.squawk || "—"],
+    ["Fonte", a.fonte || "—"],
   ];
   document.getElementById('detalhes').innerHTML =
     linhas.map(([k, v]) => `<tr><td><b>${k}</b></td><td>${v}</td></tr>`).join('');
@@ -201,7 +222,6 @@ function mostrarDados(a, primeiraVez) {
   }
 
   if (primeiraVez || !marcadorVoo) {
-    // novo voo: limpa marcador e rastro antigos
     if (marcadorVoo) mapaVoo.removeLayer(marcadorVoo);
     if (rastroVoo) mapaVoo.removeLayer(rastroVoo);
     mapaVoo.setView(pos, 8);
@@ -210,7 +230,6 @@ function mostrarDados(a, primeiraVez) {
       .addTo(mapaVoo).bindPopup(`<b>${a.callsign}</b>`).openPopup();
     setTimeout(() => mapaVoo.invalidateSize(), 200);
   } else {
-    // mesmo voo: só move o avião e estica o rastro
     marcadorVoo.setLatLng(pos);
     marcadorVoo.setIcon(iconeAviao(a));
     rastroVoo.addLatLng(pos);
@@ -229,6 +248,7 @@ async function buscarVoo(ev) {
   pararAtualizacao();
   const meuId = ++buscaId;
   csAtual = cs;
+  ultimoVoo = null;   // [NOVO]
 
   const status = document.getElementById('status');
   const resultado = document.getElementById('resultado');
@@ -239,9 +259,8 @@ async function buscarVoo(ev) {
   document.getElementById('aoVivo').textContent = "";
 
   try {
-    const r = await fetch('/api/voo/' + encodeURIComponent(cs));
-    const a = await r.json();
-    if (meuId !== buscaId) return;   // usuário já buscou outro voo
+    const a = await obterVoo(cs);   // [NOVO]
+    if (meuId !== buscaId) return;
 
     if (a.erro) { status.textContent = "⚠️ " + a.erro; return; }
 
@@ -265,12 +284,11 @@ async function buscarVoo(ev) {
 // Atualização automática (a cada 10 s)
 // ─────────────────────────────────────────────
 async function atualizarVoo() {
-  if (!csAtual || document.hidden) return;   // economiza se a aba estiver escondida
+  if (!csAtual || document.hidden) return;
   const meuId = buscaId;
 
   try {
-    const r = await fetch('/api/voo/' + encodeURIComponent(csAtual));
-    const a = await r.json();
+    const a = await obterVoo(csAtual);   // [NOVO]
     if (meuId !== buscaId) return;
 
     if (a.erro) {
