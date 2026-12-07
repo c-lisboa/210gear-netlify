@@ -105,8 +105,7 @@ function companhia(cs) {
 
 function montarAviao(a) {
   const registro = a.r || "", icao = a.hex || "";
-  let [p, b] = pais(registro, icao);
-  if (p === "Desconhecido" && a._pais_os) p = a._pais_os;
+  const [p, b] = pais(registro, icao);
   const altBaro = a.alt_baro, squawk = a.squawk || "";
   return {
     icao, callsign: (a.flight || "").trim() || "N/D", pais: p, bandeira: b,
@@ -138,69 +137,9 @@ const json = (dados, cacheSeg = 0, status = 200) => new Response(JSON.stringify(
   },
 });
 
-// ───────── OpenSky (OAuth2) ─────────
-const OS_TOKEN_URL = "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token";
-let osToken = null, osTokenExp = 0;
-
-async function tokenOpenSky() {
-  const id = process.env.OPENSKY_CLIENT_ID, sec = process.env.OPENSKY_CLIENT_SECRET;
-  if (!id || !sec) return null;
-  if (osToken && Date.now() < osTokenExp) return osToken;
-  try {
-    const r = await fetch(OS_TOKEN_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "client_credentials", client_id: id, client_secret: sec }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) return null;
-    const j = await r.json();
-    osToken = j.access_token;
-    osTokenExp = Date.now() + ((j.expires_in || 1800) - 60) * 1000;
-    return osToken;
-  } catch { return null; }
-}
-
-// Converte o vetor de estado da OpenSky para o formato adsb (metros → pés, m/s → nós)
-function deOpenSky(s) {
-  const altM = s[7] ?? s[13];
-  return {
-    hex: (s[0] || "").toLowerCase(), flight: (s[1] || "").trim(),
-    lon: s[5], lat: s[6],
-    alt_baro: s[8] ? "ground" : altM != null ? Math.round(altM * 3.28084) : undefined,
-    gs: s[9] != null ? s[9] * 1.94384 : undefined,
-    track: s[10] ?? undefined,
-    baro_rate: s[11] != null ? s[11] * 196.85 : undefined,
-    squawk: s[14] || "", _pais_os: s[2] || "", _fonte: "opensky",
-  };
-}
-
-async function openSky(params) {
-  const t = await tokenOpenSky();
-  const h = { ...CAB, ...(t ? { Authorization: `Bearer ${t}` } : {}) };
-  const j = await getJson(`https://opensky-network.org/api/states/all?${params}`, h, 12000);
-  return { lista: falhou(j) ? [] : (j.states || []).map(deOpenSky), resp: j, autenticado: !!t };
-}
-
-function caixa(lat, lon, raioNm) {
-  const dLat = raioNm / 60;
-  const dLon = raioNm / (60 * Math.max(Math.cos(lat * Math.PI / 180), 0.01));
-  return new URLSearchParams({ lamin: (lat - dLat).toFixed(4), lamax: (lat + dLat).toFixed(4),
-    lomin: (lon - dLon).toFixed(4), lomax: (lon + dLon).toFixed(4), extended: "1" });
-}
-
-// ───────── Tráfego (adsb.lol + adsb.fi + OpenSky, sem duplicados) ─────────
+// ───────── Tráfego (adsb.lol + adsb.fi, sem duplicados) ─────────
+// A OpenSky é consultada pelo navegador (mapa.html): ela bloqueia IPs da AWS/Netlify.
 const vazio = v => v === null || v === undefined || v === "" || v === 0;
-
-const cacheOS = new Map();   // OpenSky tem limite de créditos: cache de 20 s
-async function openSkyArea(lat, lon, raio) {
-  const chave = `${lat.toFixed(2)},${lon.toFixed(2)},${raio}`;
-  const c = cacheOS.get(chave);
-  if (c && Date.now() - c.hora < 20000) return c.lista;
-  const { lista } = await openSky(caixa(lat, lon, raio));
-  if (lista.length || !c) cacheOS.set(chave, { lista, hora: Date.now() });
-  return lista.length ? lista : (c?.lista || []);
-}
 
 function juntar(fontes) {
   const por = new Map();
@@ -218,13 +157,11 @@ function juntar(fontes) {
 }
 
 async function trafegoCru(lat, lon, raio) {
-  const [a, b, os] = await Promise.all([
+  const [a, b] = await Promise.all([
     getJson(`https://api.adsb.lol/v2/point/${lat}/${lon}/${raio}`),
     getJson(`https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${raio}`),
-    openSkyArea(lat, lon, raio),
   ]);
-  // adsb primeiro (tem matrícula e tipo); OpenSky completa o que faltar
-  return juntar([["adsb.lol", listaAc(a)], ["adsb.fi", listaAc(b)], ["opensky", os]]);
+  return juntar([["adsb.lol", listaAc(a)], ["adsb.fi", listaAc(b)]]);
 }
 
 const cacheTrafego = new Map();
@@ -273,19 +210,11 @@ function candidatos(cs) {
 }
 
 async function acharVoo(cs) {
-  // 1) agregadores ADS-B em paralelo
-  const [a, b, c] = await Promise.all([
+  const [a, b] = await Promise.all([
     getJson(`https://api.adsb.lol/v2/callsign/${cs}`),
     getJson(`https://opendata.adsb.fi/api/v2/callsign/${cs}`),
-    getJson(`https://api.airplanes.live/v2/callsign/${cs}`),
   ]);
-  let ac = juntar([["adsb.lol", listaAc(a)], ["adsb.fi", listaAc(b)], ["airplanes.live", listaAc(c)]]);
-  // 2) OpenSky (mundo todo, filtrando pelo callsign)
-  if (!ac.length) {
-    const { lista } = await openSky(new URLSearchParams({ extended: "1" }));
-    ac = lista.filter(x => x.flight.toUpperCase() === cs);
-  }
-  return ac;
+  return juntar([["adsb.lol", listaAc(a)], ["adsb.fi", listaAc(b)]]);
 }
 
 // ───────── Foto ─────────
@@ -315,14 +244,10 @@ async function diagnostico() {
       return { qtd: listaAc(j).length, status: st(j) }; }),
     testar("adsb.fi", async () => { const j = await getJson(`https://opendata.adsb.fi/api/v2/lat/${lat}/lon/${lon}/dist/${raio}`);
       return { qtd: listaAc(j).length, status: st(j) }; }),
-    testar("airplanes.live", async () => { const j = await getJson(`https://api.airplanes.live/v2/point/${lat}/${lon}/${raio}`);
-      return { qtd: listaAc(j).length, status: st(j) }; }),
-    testar("opensky", async () => { const r = await openSky(caixa(lat, lon, raio));
-      return { qtd: r.lista.length, status: `${st(r.resp)} (${r.autenticado ? "com token" : "anônimo"})` }; }),
   ]);
   return {
     hora: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }),
-    opensky_credenciais: !!(process.env.OPENSKY_CLIENT_ID && process.env.OPENSKY_CLIENT_SECRET),
+    observacao: "OpenSky é consultada direto pelo navegador no mapa.html",
     fontes,
   };
 }
@@ -374,7 +299,7 @@ export default async (req) => {
       return json({ erro: `Voo não encontrado no ar agora (tentado: ${lista.join(", ")}).` });
     }
 
-    case "rota": { // recebe o CALLSIGN
+    case "rota": {
       const cs = param.trim().toUpperCase();
       const j = await getJson(`https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cs)}`);
       const fr = falhou(j) ? null : j?.response?.flightroute;
