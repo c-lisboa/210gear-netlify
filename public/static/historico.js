@@ -17,19 +17,9 @@
   function remover(t) { gravar(ler().filter(x => x !== t)); desenhar(); }
   function limpar() { localStorage.removeItem(CHAVE); desenhar(); }
 
-  // 🛫 Página /voo: guarda só os voos que foram encontrados
-  if (CHAVE === 'hist_voo') {
-    const fetchOriginal = window.fetch;
-    window.fetch = async function (...args) {
-      const resp = await fetchOriginal.apply(this, args);
-      try {
-        const url = String(args[0] && args[0].url || args[0]);
-        const m = url.match(/\/api\/voo\/([^/?#]+)/);
-        if (m) resp.clone().json().then(d => { if (d && !d.erro) salvar(decodeURIComponent(m[1])); }).catch(() => {});
-      } catch {}
-      return resp;
-    };
-  }
+  // [NOVO] 🛫 Página /voo: o voo.html chama esta função quando acha o voo
+  // (funciona com OpenSky ou adsb; substitui a interceptação do fetch)
+  window.historicoSalvar = salvar;
 
   let caixa, campo;
 
