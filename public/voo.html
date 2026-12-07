@@ -53,6 +53,7 @@
 // ─────────────────────────────────────────────
 const INTERVALO_MS = 10000;   // atualiza a cada 10 segundos
 const MAX_FALHAS   = 3;       // para depois de 3 falhas seguidas
+const OS_LIMITE_MS = 6000;    // [NOVO] tempo máximo de espera pela OpenSky
 
 let mapaVoo = null, marcadorVoo = null, rastroVoo = null;
 let csAtual = null;           // voo sendo acompanhado
@@ -62,17 +63,35 @@ let ultimaAtualizacao = null, falhas = 0;
 let ultimoVoo = null;         // última posição conhecida (economiza créditos da OpenSky)
 
 // ─────────────────────────────────────────────
-// OpenSky (principal) + /api/voo (complemento)
+// [NOVO] OpenSky com limite de tempo: nunca trava nem quebra a busca
+// ─────────────────────────────────────────────
+const osDisponivel = typeof osPorIcao === "function";
+if (!osDisponivel) console.warn("opensky.js não carregou — usando só adsb.");
+
+async function comLimite(promessa, ms) {
+  try {
+    return await Promise.race([promessa, new Promise(r => setTimeout(() => r(null), ms))]);
+  } catch (e) {
+    console.warn("OpenSky falhou:", e);
+    return null;
+  }
+}
+
+// ─────────────────────────────────────────────
+// [NOVO] OpenSky (principal) + /api/voo (complemento e reserva)
 // ─────────────────────────────────────────────
 async function obterVoo(cs) {
   const adsb = await fetch('/api/voo/' + encodeURIComponent(cs))
     .then(r => r.json()).catch(() => ({ erro: "Servidor indisponível." }));
   const a = adsb && !adsb.erro ? adsb : null;
 
-  const ref = a || ultimoVoo;
-  const os = ref && ref.lat != null
-    ? await osPorIcao(ref.icao, ref.lat, ref.lon)   // 1 crédito
-    : await osCallsign(cs);                          // mundo todo (4 créditos)
+  let os = null;
+  if (osDisponivel) {
+    const ref = a || ultimoVoo;
+    os = ref && ref.lat != null
+      ? await comLimite(osPorIcao(ref.icao, ref.lat, ref.lon), OS_LIMITE_MS)   // 1 crédito
+      : await comLimite(osCallsign(cs), OS_LIMITE_MS * 2);                    // mundo todo, só se a adsb não achou
+  }
 
   const r = os ? osMesclar([os], a ? [a] : [])[0] : a;
   if (r) { ultimoVoo = r; return r; }
@@ -264,7 +283,7 @@ async function buscarVoo(ev) {
 
     if (a.erro) { status.textContent = "⚠️ " + a.erro; return; }
 
-    if (window.historicoSalvar) window.historicoSalvar(cs);   // [NOVO]
+    if (window.historicoSalvar) window.historicoSalvar(cs);
 
     status.textContent = "";
     resultado.style.display = "block";
@@ -278,7 +297,8 @@ async function buscarVoo(ev) {
       iniciarAtualizacao();
     }
   } catch (e) {
-    status.textContent = "❌ Erro ao buscar.";
+    console.error(e);
+    status.textContent = "❌ Erro ao buscar: " + (e && e.message ? e.message : e);   // [NOVO]
   }
 }
 
